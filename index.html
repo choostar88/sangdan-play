@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="상단 모험기">
-<title>상단 모험기 v0.1.6</title>
+<title>상단 모험기 v0.1.7</title>
 <link rel="icon" type="image/png" sizes="16x16" href="icon-16.png">
 <link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -32,8 +32,8 @@ html, body {
 }
 .cover.on { display: flex; }
 .cover h1 { margin: 0; font-size: 26px; color: #fae09e; }
-.cover p { margin: 0; line-height: 1.5; font-size: 15px; }
-.cover small { opacity: .7; }
+.cover p { margin: 0; line-height: 1.5; font-size: 16px; }
+.cover small { font-size: 14px; opacity: .88; }
 #loading img { width: 88px; height: 88px; border-radius: 18px; }
 #bar { width: min(60vw, 360px); height: 10px; border-radius: 5px; background: #2c2a22; overflow: hidden; }
 #bar i { display: block; width: 0; height: 100%; background: #d8a441; }
@@ -49,7 +49,7 @@ input {
 #rotate { z-index: 5; }
 #watch { z-index: 4; background: rgba(18, 20, 15, .92); }
 .cover .row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-.code { max-width: 92vw; font-size: 12px; opacity: .75; word-break: break-word; -webkit-user-select: text; user-select: text; }
+.code { max-width: 92vw; font-size: 13px; opacity: .9; word-break: break-word; -webkit-user-select: text; user-select: text; }
 #insets {
 	position: fixed; visibility: hidden; pointer-events: none;
 	padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -66,7 +66,7 @@ input {
 	<h1>상단 모험기</h1>
 	<div id="bar"><i></i></div>
 	<p id="loadingText">불러오는 중…</p>
-	<small>v0.1.6 · 지인 테스트용 · 처음 한 번은 Wi-Fi에서 여는 것이 좋습니다</small>
+	<small>v0.1.7 · 지인 테스트용 · 처음 한 번은 Wi-Fi에서 여는 것이 좋습니다</small>
 </div>
 
 <form id="name" class="cover" autocomplete="off">
@@ -140,7 +140,7 @@ const sangdanWatch = (function () {
 	console.error = function (...values) { if (/ERROR|memory|abort/i.test(String(values[0]))) { note(values[0]); } return realError.apply(console, values); };
 
 	function code(kind) {
-		const parts = ["v0.1.6", kind + (place ? " " + place : ""), Math.round((now() - since) / 1000) + "초"];
+		const parts = ["v0.1.7", kind + (place ? " " + place : ""), Math.round((now() - since) / 1000) + "초"];
 		parts.push("화면 " + innerWidth + "×" + innerHeight + " / " + canvas().width + "×" + canvas().height);
 		try {
 			const gl = canvas().getContext("webgl2");
@@ -398,7 +398,7 @@ if (navigator.storage && navigator.storage.persist) { navigator.storage.persist(
 		showProblem("파일을 두 번 눌러서는 열 수 없습니다. 안내 문서의 미리보기 방법을 따라 주세요.");
 		return;
 	}
-	const engine = new Engine({"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":62656472,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+	const engine = new Engine({"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":62636788,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
 	const missing = Engine.getMissingFeatures({ threads: false });
 	if (missing.length) {
 		console.error(missing.join("\n"));
