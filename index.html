@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="상단 모험기">
-<title>상단 모험기 v0.1.5</title>
+<title>상단 모험기 v0.1.6</title>
 <link rel="icon" type="image/png" sizes="16x16" href="icon-16.png">
 <link rel="icon" type="image/png" sizes="32x32" href="icon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -47,7 +47,9 @@ input {
 #name { justify-content: flex-start; background: rgba(10, 10, 8, .86); }
 #name div { display: flex; gap: 10px; }
 #rotate { z-index: 5; }
-@media (orientation: portrait) and (pointer: coarse) { #rotate { display: flex; } }
+#watch { z-index: 4; background: rgba(18, 20, 15, .92); }
+.cover .row { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.code { max-width: 92vw; font-size: 12px; opacity: .75; word-break: break-word; -webkit-user-select: text; user-select: text; }
 #insets {
 	position: fixed; visibility: hidden; pointer-events: none;
 	padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
@@ -64,7 +66,7 @@ input {
 	<h1>상단 모험기</h1>
 	<div id="bar"><i></i></div>
 	<p id="loadingText">불러오는 중…</p>
-	<small>v0.1.5 · 지인 테스트용 · 처음 한 번은 Wi-Fi에서 여는 것이 좋습니다</small>
+	<small>v0.1.6 · 지인 테스트용 · 처음 한 번은 Wi-Fi에서 여는 것이 좋습니다</small>
 </div>
 
 <form id="name" class="cover" autocomplete="off">
@@ -78,11 +80,20 @@ input {
 	<h1>게임을 계속할 수 없습니다</h1>
 	<p id="problemText"></p>
 	<button type="button" onclick="location.reload()">다시 열기</button>
+	<p class="code" id="problemCode"></p>
+</div>
+
+<div id="watch" class="cover">
+	<h1 id="watchTitle"></h1>
+	<p id="watchText"></p>
+	<div class="row"><button type="button" id="watchTown">마을로 돌아가기</button><button type="button" id="watchWait"></button></div>
+	<p class="code" id="watchCode"></p>
 </div>
 
 <div id="rotate" class="cover">
 	<h1>휴대폰을 가로로 돌려 주세요</h1>
 	<p>화면이 돌아가지 않으면 휴대폰의 "세로 화면 고정"을 꺼 주세요.</p>
+	<button type="button" id="rotateSkip">그대로 하기</button>
 </div>
 
 <noscript>자바스크립트를 켜야 게임을 할 수 있습니다.</noscript>
@@ -97,6 +108,159 @@ input {
 	}
 }());
 
+// ---------- 화면 지켜보기 ----------
+// 맵을 옮길 때 너무 오래 걸리거나, 다 옮겼는데 화면이 검거나, 게임이 멈추면 까만 화면으로 두지 않고 안내를 띄운다.
+// 안내 아래의 작은 글은 원인을 찾기 위한 것이다. 화면에만 나오고 어디로도 보내지 않으며, 이름이나 저장 내용은 넣지 않는다.
+const sangdanWatch = (function () {
+	const $ = (id) => document.getElementById(id);
+	const LOAD_LIMIT = 15000;   // 맵 여는 시간이 이보다 길면 안내
+	const BLACK_LIMIT = 4000;   // 도착한 뒤 이만큼 계속 까맣면 안내
+	const FROZEN_LIMIT = 8000;  // 화면이 이만큼 새로 그려지지 않으면 안내
+	const RESCUE_LIMIT = 15000; // 마을로 돌아가기가 이 안에 안 끝나면 페이지를 다시 연다
+	const markName = "sangdan:" + location.pathname.replace(/[^/]*$/, "") + ":opening";
+	const mark = (map) => { try { if (map) { localStorage.setItem(markName, map); } else { localStorage.removeItem(markName); } } catch (e) { /* 저장소를 못 쓰는 브라우저 */ } };
+	let broken = "";
+	try { broken = localStorage.getItem(markName) || ""; } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
+	mark("");
+
+	let phase = "";             // "" 평소, "load" 맵을 여는 중, "draw" 도착해서 첫 화면을 기다리는 중
+	let place = "", since = 0, waitUntil = 0, lastFrame = 0, lastSample = 0, lastTick = 0, rescuedAt = 0, textureMb = 0;
+	let isLost = false, shown = "", lastError = "";
+	let currentMap = "", badMap = "";   // 지금 맵, "마을로 돌아가기"를 누른 맵
+	const now = () => performance.now();
+	const canvas = () => $("canvas");
+
+	const note = (text) => {
+		text = String(text || "").replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim().slice(0, 140);
+		if (text) { lastError = text; }
+	};
+	window.addEventListener("error", (event) => note(event.message));
+	window.addEventListener("unhandledrejection", (event) => note(event.reason && event.reason.message || event.reason));
+	const realError = console.error;
+	console.error = function (...values) { if (/ERROR|memory|abort/i.test(String(values[0]))) { note(values[0]); } return realError.apply(console, values); };
+
+	function code(kind) {
+		const parts = ["v0.1.6", kind + (place ? " " + place : ""), Math.round((now() - since) / 1000) + "초"];
+		parts.push("화면 " + innerWidth + "×" + innerHeight + " / " + canvas().width + "×" + canvas().height);
+		try {
+			const gl = canvas().getContext("webgl2");
+			const info = gl.getExtension("WEBGL_debug_renderer_info");
+			parts.push("그래픽 " + (isLost || gl.isContextLost() ? "끊김" : String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "정상").slice(0, 60)));
+		} catch (e) { parts.push("그래픽 모름"); }
+		if (textureMb) { parts.push("그림 " + textureMb + "MB"); }
+		if (performance.memory) { parts.push("메모리 " + Math.round(performance.memory.usedJSHeapSize / 1048576) + "MB"); }
+		if (lastError) { parts.push("오류 " + lastError); }
+		return "확인용: " + parts.join(" · ");
+	}
+
+	function show(kind, title, text, wait) {
+		if (shown === kind) { $("watchCode").textContent = code(kind); return; }
+		shown = kind;
+		$("watchTitle").textContent = title;
+		$("watchText").textContent = text;
+		$("watchWait").textContent = wait;
+		$("watchCode").textContent = code(kind);
+		$("watch").classList.add("on");
+	}
+	function hide() { shown = ""; $("watch").classList.remove("on"); }
+
+	// 화면 가운데가 온통 까만지 본다 (게임이 한 장면을 그린 바로 뒤에만 읽을 수 있다)
+	const small = document.createElement("canvas");
+	small.width = small.height = 24;
+	const pen = small.getContext("2d", { willReadFrequently: true });
+	function isBlack() {
+		const c = canvas();
+		if (!c.width || !c.height || !pen) { return false; }
+		pen.imageSmoothingEnabled = false;
+		pen.fillStyle = "#000";
+		pen.fillRect(0, 0, 24, 24);
+		pen.drawImage(c, c.width * 0.2, c.height * 0.25, c.width * 0.6, c.height * 0.5, 0, 0, 24, 24);
+		const data = pen.getImageData(0, 0, 24, 24).data;
+		let bright = 0;
+		for (let i = 0; i < data.length; i += 4) { if (Math.max(data[i], data[i + 1], data[i + 2]) > 28) { bright += 1; } }
+		return bright < 12;
+	}
+	function afterFrame() {
+		lastFrame = now();
+		if (shown === "멈춤") { hide(); }
+		if (phase !== "draw" || lastFrame - lastSample < 400) { return; }
+		lastSample = lastFrame;
+		let black = false;
+		try { black = isBlack(); } catch (e) { /* 읽지 못하면 정상으로 본다 */ }
+		if (!black) {
+			phase = "";
+			rescuedAt = 0;
+			mark("");
+			hide();
+		}
+	}
+	// 게임은 화면을 그릴 때마다 이 함수를 거친다. 그래픽 연결이 끊긴 뒤에는 더 그리지 않게 한다
+	const nextFrame = window.requestAnimationFrame.bind(window);
+	window.requestAnimationFrame = (callback) => nextFrame((time) => {
+		if (isLost) { return; }
+		callback(time);
+		afterFrame();
+	});
+
+	window.addEventListener("webglcontextlost", (event) => {
+		// 엔진이 띄우는 영어 경고창 대신 우리 안내를 보여 준다. 저장은 그래픽과 상관없이 할 수 있다
+		event.stopImmediatePropagation();
+		event.preventDefault();
+		isLost = true;
+		try { sangdan.saveNow(); } catch (e) { note(e.message); }
+		hide();
+		showProblem("휴대폰이 게임의 그래픽 연결을 끊었습니다 (그림 메모리가 모자라거나 다른 앱을 쓰다 돌아왔을 때). 다시 열면 이어할 수 있습니다.");
+		$("problemCode").textContent = code("그래픽 끊김");
+	}, true);
+
+	// 화면이 꺼져 있거나 다른 앱을 보던 시간은 세지 않는다
+	document.addEventListener("visibilitychange", () => { since = lastFrame = now(); });
+	setInterval(() => {
+		if (document.visibilityState === "hidden" || isLost || !lastFrame) { return; }
+		const time = now();
+		// 맵을 여느라 페이지 전체가 잠깐 멈췄다 풀린 직후: 다음 장면이 그려질 틈을 준다
+		const wasBusy = time - lastTick > 2000;
+		lastTick = time;
+		if (wasBusy) { lastFrame = time; return; }
+		if (rescuedAt && time - rescuedAt > RESCUE_LIMIT) { reopen(); return; }
+		if (time < waitUntil) { return; }
+		if (time - lastFrame > FROZEN_LIMIT) {
+			show("멈춤", "게임이 멈췄습니다", "마을로 돌아가기를 누르면 게임을 다시 엽니다. 이어하기를 누르면 마을에서 시작합니다.", "더 기다리기");
+		} else if (phase === "load" && time - since > LOAD_LIMIT) {
+			show("불러오기", "맵을 여는 데 오래 걸립니다", "조금 더 기다리거나 마을로 돌아갈 수 있습니다. 가진 것은 그대로입니다.", "더 기다리기");
+		} else if (phase === "draw" && time - since > BLACK_LIMIT) {
+			show("검은 화면", "화면이 나오지 않습니다", "마을로 돌아갈 수 있습니다. 가진 것은 그대로입니다. 아래 작은 글을 찍어 보내 주시면 원인을 찾는 데 도움이 됩니다.", "그대로 두기");
+		}
+	}, 500);
+
+	$("watchWait").addEventListener("click", () => {
+		waitUntil = now() + 20000;
+		if (shown === "검은 화면") { phase = ""; }
+		hide();
+		canvas().focus();
+	});
+	$("watchTown").addEventListener("click", () => {
+		const frozen = now() - lastFrame > 2000;
+		hide();
+		badMap = currentMap;
+		if (frozen || !api.rescue) { reopen(); return; }
+		rescuedAt = now();
+		waitUntil = rescuedAt + RESCUE_LIMIT;
+		api.rescue();
+	});
+
+	// 페이지를 다시 연다. 이 맵에서 저장했더라도 다음 이어하기는 마을에서 시작한다
+	function reopen() { mark(badMap); location.reload(); }
+
+	const api = {
+		rescue: null,
+		started: (name, map) => { phase = "load"; place = name; currentMap = map; since = now(); if (!rescuedAt) { waitUntil = 0; } hide(); mark(map); },
+		finished: (mb) => { phase = "draw"; since = now(); lastSample = since; textureMb = mb; },
+		takeBroken: () => { const map = broken; broken = ""; return map; },
+	};
+	return api;
+}());
+
 // 게임(scripts/web/web_support.gd)이 부르는 함수들
 window.sangdan = (function () {
 	const $ = (id) => document.getElementById(id);
@@ -106,6 +270,34 @@ window.sangdan = (function () {
 	let onName = null;
 	let maxLength = 10;
 	let touchCanceled = false;
+	let hideCallback = null;
+	const isTouch = () => matchMedia("(pointer: coarse)").matches
+		|| (navigator.maxTouchPoints > 0 && !matchMedia("(any-pointer: fine)").matches);
+
+	// ---------- 가로로 돌리기 안내 ----------
+	// 접은 휴대폰을 세로로 든 것처럼 정말 좁을 때만 띄운다. 접는 폰의 펼친 화면과 태블릿은 세로든 가로든 그대로 한다.
+	const NARROW_WIDTH = 560, NARROW_SHAPE = 0.8;
+	let rotateSkipped = false;
+	try { rotateSkipped = sessionStorage.getItem(key("rotate")) === "skip"; } catch (e) { /* 저장소를 못 쓰는 브라우저 */ }
+	const needsRotate = () => {
+		const w = window.innerWidth, h = window.innerHeight;
+		const needed = !rotateSkipped && isTouch() && w > 0 && w < NARROW_WIDTH && w / h < NARROW_SHAPE && !$("name").classList.contains("on");
+		$("rotate").classList.toggle("on", needed);
+		return needed;
+	};
+	$("rotateSkip").addEventListener("click", () => {
+		rotateSkipped = true;
+		try { sessionStorage.setItem(key("rotate"), "skip"); } catch (e) { /* 이번에만 기억한다 */ }
+		needsRotate();
+		$("canvas").focus();
+	});
+	// 접었다 펴기, 돌리기, 주소창이 나타나고 사라지기. 크기가 조금 늦게 정해지는 브라우저가 있어 한 번 더 본다
+	const onShapeChanged = () => { needsRotate(); setTimeout(needsRotate, 400); };
+	window.addEventListener("resize", onShapeChanged);
+	window.addEventListener("orientationchange", onShapeChanged);
+	if (window.visualViewport) { window.visualViewport.addEventListener("resize", onShapeChanged); }
+	window.addEventListener("pageshow", onShapeChanged);
+	needsRotate();
 	window.addEventListener("touchstart", () => { touchCanceled = false; }, { capture: true, passive: true });
 	window.addEventListener("touchcancel", () => { touchCanceled = true; }, { capture: true, passive: true });
 
@@ -127,8 +319,8 @@ window.sangdan = (function () {
 	$("nameBack").addEventListener("click", () => closeName(""));
 
 	return {
-		isTouch: () => matchMedia("(pointer: coarse)").matches
-			|| (navigator.maxTouchPoints > 0 && !matchMedia("(any-pointer: fine)").matches),
+		isTouch,
+		needsRotate,
 		isTouchCanceled: () => touchCanceled,
 		pageWidth: () => window.innerWidth,
 		pageHeight: () => window.innerHeight,
@@ -154,7 +346,8 @@ window.sangdan = (function () {
 			const run = on ? (root.requestFullscreen || root.webkitRequestFullscreen) : (doc.exitFullscreen || doc.webkitExitFullscreen);
 			if (!run) { return; }
 			Promise.resolve(run.call(on ? root : doc)).then(() => {
-				if (on && screen.orientation && screen.orientation.lock) { return screen.orientation.lock("landscape"); }
+				// 접는 폰의 펼친 화면과 태블릿은 어느 쪽으로 들어도 되므로 방향을 잡아 두지 않는다
+				if (on && Math.min(screen.width, screen.height) < NARROW_WIDTH && screen.orientation && screen.orientation.lock) { return screen.orientation.lock("landscape"); }
 			}).catch(() => {});
 		},
 		canSave: () => {
@@ -171,7 +364,13 @@ window.sangdan = (function () {
 			}
 		},
 		readSave: (name) => { try { return localStorage.getItem(key(name)) || ""; } catch (e) { return ""; } },
+		onRescue: (callback) => { sangdanWatch.rescue = callback; },
+		travelStarted: (name, map) => sangdanWatch.started(name, map),
+		travelFinished: (textureMb) => sangdanWatch.finished(textureMb),
+		takeBrokenMap: () => sangdanWatch.takeBroken(),
+		saveNow: () => { if (hideCallback) { hideCallback(); } },
 		onHide: (callback) => {
+			hideCallback = callback;
 			doc.addEventListener("visibilitychange", () => { if (doc.visibilityState === "hidden") { callback(); } });
 			window.addEventListener("pagehide", () => callback());
 		},
@@ -190,9 +389,6 @@ function showProblem(text) {
 	document.getElementById("problemText").textContent = text;
 	document.getElementById("problem").classList.add("on");
 }
-document.getElementById("canvas").addEventListener("webglcontextlost", () => {
-	showProblem("그림 메모리가 모자라 화면이 멈췄습니다. 다시 열면 마지막 저장부터 이어할 수 있습니다.");
-});
 if (navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(() => {}); }
 </script>
 <script src="index.js"></script>
@@ -202,7 +398,7 @@ if (navigator.storage && navigator.storage.persist) { navigator.storage.persist(
 		showProblem("파일을 두 번 눌러서는 열 수 없습니다. 안내 문서의 미리보기 방법을 따라 주세요.");
 		return;
 	}
-	const engine = new Engine({"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":62650792,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
+	const engine = new Engine({"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":62656472,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4});
 	const missing = Engine.getMissingFeatures({ threads: false });
 	if (missing.length) {
 		console.error(missing.join("\n"));
